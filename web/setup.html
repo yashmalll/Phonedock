@@ -1,0 +1,7 @@
+{{template "head"}}<h1>Подключить телефон</h1>
+<p>Подключите Android к той же сети, что и компьютер, и наведите камеру на QR-код.</p>
+<div class="setup"><img src="/qr.png" width="216" height="216" alt="QR-код страницы установки"><article>
+<small>Адрес для телефона</small><br><code>{{.URL}}</code>
+<p>Код для сопряжения<br><strong class="code">{{.Code}}</strong></p><small>Действует 5 минут. Для нового кода после истечения срока или подключения обновите страницу.</small></article></div>
+<details><summary>Проверить сертификат HTTPS</summary><p>Компьютер создал свой сертификат. При первом подключении сверьте отпечаток SHA-256 в сведениях о сертификате на телефоне перед продолжением.</p><code>{{.Fingerprint}}</code></details>
+</main></body></html>

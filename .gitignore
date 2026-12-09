@@ -1,0 +1,8 @@
+/dist/
+/phonedock
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.p12
+/local.properties
