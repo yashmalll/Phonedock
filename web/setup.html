@@ -1,7 +1,39 @@
-{{template "head"}}<h1>Подключить телефон</h1>
+{{template "head"}}
+<nav class="page-bar settings-nav" aria-label="Настройки PhoneDock">
+<a href="#connection">Подключение</a>
+<a href="#layouts">Редактор страниц</a>
+</nav>
+<section id="connection" aria-labelledby="connection-heading">
+<h1 id="connection-heading">Подключить телефон</h1>
 <p>Подключите Android к той же сети, что и компьютер, и наведите камеру на QR-код.</p>
 <div class="setup"><img src="/qr.png" width="216" height="216" alt="QR-код страницы установки"><article>
 <small>Адрес для телефона</small><br><code>{{.URL}}</code>
 <p>Код для сопряжения<br><strong class="code">{{.Code}}</strong></p><small>Действует 5 минут. Для нового кода после истечения срока или подключения обновите страницу.</small></article></div>
 <details><summary>Проверить сертификат HTTPS</summary><p>Компьютер создал свой сертификат. При первом подключении сверьте отпечаток SHA-256 в сведениях о сертификате на телефоне перед продолжением.</p><code>{{.Fingerprint}}</code></details>
-</main></body></html>
+</section>
+<section id="layouts" class="panel-box" aria-labelledby="tiles-heading">
+<h2 id="tiles-heading">Страницы и виджеты</h2>
+<div id="pageBar" class="page-bar"></div>
+<label for="pageTemplate">Шаблон новой страницы</label>
+<div class="actions">
+<select id="pageTemplate">
+<option value="overview">Обзор компьютера</option>
+<option value="monitor">Системный монитор</option>
+</select>
+<button type="button" class="btn-secondary" id="addTemplate">Добавить страницу</button>
+</div>
+<h3>Каталог виджетов</h3>
+<div id="paletteBar" class="palette-bar"></div>
+<div id="gridEditor" class="grid-editor" aria-label="Макет экрана 12 на 6"></div>
+<div id="inspector" class="inspector" hidden></div>
+<div class="checks">
+<label><input type="checkbox" id="clock24h"> 24-часовой формат</label>
+<label><input type="checkbox" id="showDial"> Аналоговый циферблат</label>
+</div>
+<div class="actions">
+<button type="button" id="saveTiles">Сохранить раскладку</button>
+<button type="button" id="resetTiles" class="btn-secondary">Сбросить</button>
+<small id="tilesStatus" role="status"></small>
+</div>
+</section>
+<script src="/setup.js" defer></script></main></body></html>

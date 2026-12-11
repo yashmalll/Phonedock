@@ -1,4 +1,4 @@
 {{template "head"}}<h1 id="title">Панель компьютера</h1>
 <form id="pair" hidden><label for="code">Код с экрана компьютера</label><p class="actions"><input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required><button>Подключить</button></p></form>
-<section id="metrics" hidden><p id="clock"></p><div class="metrics"><div>Процессор<strong id="cpu"></strong></div><div>Память<strong id="mem"></strong></div></div></section>
+<section id="metrics" hidden><div id="dash" class="dash"></div><div id="panelPages" class="panel-pages" hidden></div></section>
 <p id="status" role="status">Подключение…</p><script src="/panel.js" defer></script></main></body></html>

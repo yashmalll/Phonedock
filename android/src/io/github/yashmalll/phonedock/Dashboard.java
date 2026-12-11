@@ -2,6 +2,7 @@ package io.github.yashmalll.phonedock;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
@@ -9,31 +10,47 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 final class Dashboard extends ScrollView {
-    private static final int PAPER = 0xffe6f4d0, INK = 0xff1a3027, DARK = 0xff0f1815;
-    private static final int TILE = 0xff19251f, LINE = 0xff344139, WHITE = 0xffedf4e9;
-    private static final int MINT = 0xffa4edbd, GOLD = 0xfff4c996, MUTED = 0xffb3c1b6;
+    static final int DARK = 0xff090d0f;
+    private static final int CLOCK_SURFACE = 0xff152223, CLOCK_TEXT = 0xffdce9e5;
+    private static final int TILE = 0xff11181b, LINE = 0xff263236, WHITE = 0xffedf4f1;
+    private static final int MINT = 0xff93d5b6, GOLD = 0xffe2bd91, MUTED = 0xffa1b1b1;
+    private static final int PAGE_DOT = 0xff657678;
     private static final int FILL = -1, WRAP = -2;
-    private final LinearLayout page, body, readings;
+    private static final int GRID_COLS = 12, GRID_ROWS = 6;
+    private final LinearLayout page, pageBar;
+    private final GridBoard board;
     private final FrameLayout clockFace;
+    private final Dial dial;
     private final TextView host, connection;
     private final View indicator;
-    private final TextClock clock;
-    private final Metric cpu, memory;
+    private final TextClock date, clock;
+    private final List<Metric> metrics = new ArrayList<>();
     private int measuredWidth, measuredHeight;
     private boolean connected;
+    private boolean showDial = true, clock24h = true;
+    private int activePageIdx = 0;
+    private float touchDownX, touchDownY;
+    private String appliedConfig = "";
+    private JSONObject lastConfig, lastState;
 
-    Dashboard(Context context) {
+    Dashboard(Context context, Runnable onDeviceTap) {
         super(context);
         setFillViewport(true);
         setVerticalScrollBarEnabled(false);
@@ -41,64 +58,82 @@ final class Dashboard extends ScrollView {
         page = column();
         page.setGravity(Gravity.CENTER_VERTICAL);
         addView(page);
+
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
         page.addView(header, new LinearLayout.LayoutParams(FILL, WRAP));
-        View logo = new View(context);
-        logo.setBackground(pill(0, MINT, 4));
-        header.addView(logo, new LinearLayout.LayoutParams(dp(14), dp(21)));
-        TextView brand = text("PhoneDock", 20, WHITE, "sans-serif-medium");
-        addAfter(header, brand, 9);
-        host = text("", 14, MUTED, "sans-serif");
+
+        host = text("Устройства ▾", 14, MUTED, "sans-serif-medium");
         host.setMaxLines(1);
         host.setEllipsize(TextUtils.TruncateAt.END);
-        host.setGravity(Gravity.END);
-        LinearLayout.LayoutParams nameSize = new LinearLayout.LayoutParams(0, WRAP, 1);
-        nameSize.leftMargin = dp(12);
-        header.addView(host, nameSize);
+        host.setGravity(Gravity.START);
+        host.setPadding(dp(2), dp(2), dp(8), dp(2));
+        if (onDeviceTap != null) host.setOnClickListener(v -> onDeviceTap.run());
+        header.addView(host, new LinearLayout.LayoutParams(0, WRAP, 1));
+
         indicator = new View(context);
         LinearLayout.LayoutParams dotSize = new LinearLayout.LayoutParams(dp(7), dp(7));
-        dotSize.leftMargin = dp(14);
+        dotSize.leftMargin = dp(8);
         header.addView(indicator, dotSize);
         connection = text("", 13, MUTED, "sans-serif-medium");
         addAfter(header, connection, 6);
 
-        body = new LinearLayout(context);
-        LinearLayout.LayoutParams bodySize = new LinearLayout.LayoutParams(FILL, WRAP);
-        bodySize.topMargin = dp(12);
-        page.addView(body, bodySize);
+        board = new GridBoard(context);
+        LinearLayout.LayoutParams boardSize = new LinearLayout.LayoutParams(FILL, dp(320));
+        boardSize.topMargin = dp(6);
+        page.addView(board, boardSize);
+
+        pageBar = new LinearLayout(context);
+        pageBar.setGravity(Gravity.CENTER);
+        pageBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams barSize = new LinearLayout.LayoutParams(WRAP, WRAP);
+        barSize.gravity = Gravity.CENTER_HORIZONTAL;
+        barSize.topMargin = dp(4);
+        page.addView(pageBar, barSize);
 
         clockFace = new FrameLayout(context);
-        clockFace.setBackground(pill(PAPER, 0, 22));
+        clockFace.setBackground(pill(CLOCK_SURFACE, LINE, 22));
         clockFace.setClipToOutline(true);
-        clockFace.addView(new Dial(context), new FrameLayout.LayoutParams(FILL, FILL));
+        dial = new Dial(context);
+        clockFace.addView(dial, new FrameLayout.LayoutParams(FILL, FILL));
         LinearLayout timeBox = column();
         timeBox.setPadding(dp(18), 0, dp(8), dp(11));
-        TextClock date = new TextClock(context);
-        style(date, 15, INK, "sans-serif-medium");
+        date = new TextClock(context);
+        style(date, 15, MUTED, "sans-serif-medium");
         date.setFormat12Hour("EEE, d MMMM");
         date.setFormat24Hour("EEE, d MMMM");
         timeBox.addView(date);
         clock = new TextClock(context);
-        style(clock, 60, INK, "sans-serif-light");
+        style(clock, 60, CLOCK_TEXT, "sans-serif-light");
         clock.setLetterSpacing(-0.06f);
         clock.setIncludeFontPadding(false);
         clock.setSingleLine();
-        clock.setFormat12Hour("HH:mm");
-        clock.setFormat24Hour("HH:mm");
+        applyClockFormat();
         timeBox.addView(clock);
         clockFace.addView(timeBox, new FrameLayout.LayoutParams(FILL, WRAP, Gravity.BOTTOM));
 
-        readings = column();
-        cpu = new Metric("Процессор", MINT);
-        memory = new Metric("Память", GOLD);
-        readings.addView(cpu, new LinearLayout.LayoutParams(FILL, 0, 1));
-        LinearLayout.LayoutParams ramSize = new LinearLayout.LayoutParams(FILL, 0, 1);
-        ramSize.topMargin = dp(8);
-        readings.addView(memory, ramSize);
-        body.addView(clockFace);
-        body.addView(readings);
+        addDefaultTiles();
         linkState("Подключение", GOLD, false);
+    }
+
+    private void addDefaultTiles() {
+        metrics.clear();
+        board.clearTiles();
+        board.addTile(clockFace, 0, 0, 5, 6);
+        addMetric("cpu", "Процессор", MINT, 5, 0, 7, 3);
+        addMetric("memory", "Память", GOLD, 5, 3, 7, 3);
+    }
+
+    private void addMetric(String id, String label, int accent, int x, int y, int w, int h) {
+        Metric m = new Metric(id, label, accent, w >= 4 && h >= 2);
+        metrics.add(m);
+        board.addTile(m, x, y, w, h);
+    }
+
+    private void applyClockFormat() {
+        String fmt = clock24h ? "HH:mm" : "h:mm a";
+        clock.setFormat12Hour(fmt);
+        clock.setFormat24Hour(fmt);
     }
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -138,23 +173,19 @@ final class Dashboard extends ScrollView {
         if (width != measuredWidth || height != measuredHeight) {
             measuredWidth = width;
             measuredHeight = height;
-            boolean wide = width >= dp(480);
-            int pad = width >= dp(650) ? 22 : 14;
-            page.setPadding(dp(pad), dp(10), dp(pad), dp(10));
-            body.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            int pad = width >= dp(650) ? 18 : 10;
+            page.setPadding(dp(pad), dp(4), dp(pad), dp(4));
             float scale = getResources().getConfiguration().fontScale;
-            int panelHeight = Math.max(dp(180 * Math.max(1f, scale)), Math.min(dp(370), height - dp(62)));
-            LinearLayout.LayoutParams left = wide ? new LinearLayout.LayoutParams(0, panelHeight, 0.42f)
-                                                  : new LinearLayout.LayoutParams(FILL, dp(206));
-            LinearLayout.LayoutParams right = wide ? new LinearLayout.LayoutParams(0, panelHeight, 0.58f)
-                                                   : new LinearLayout.LayoutParams(FILL, dp(228 * Math.max(1f, scale)));
-            if (wide) right.leftMargin = dp(10); else right.topMargin = dp(10);
-            clockFace.setLayoutParams(left);
-            readings.setLayoutParams(right);
-            float clockWidth = wide ? (width - dp(2 * pad + 10)) * 0.42f : width - dp(2 * pad);
-            // Fit five tabular characters while retaining the user's font scaling for other text.
+            int headerHeight = Math.round(dp(16) * Math.max(1f, scale));
+            int reserve = headerHeight + dp(pageBar.getVisibility() == View.VISIBLE ? 52 : 14);
+            int boardHeight = Math.max(dp(220 * Math.max(1f, scale)), height - reserve);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) board.getLayoutParams();
+            lp.height = boardHeight;
+            board.setLayoutParams(lp);
+            int clockW = board.widthForCols(width - dp(2 * pad));
+            float divisor = clock24h ? 2.55f : 3.6f;
             clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
-                    Math.min(dp(110), (clockWidth - dp(30)) / 2.55f));
+                    Math.min(dp(110), Math.max(dp(24), (clockW - dp(30)) / divisor)));
         }
         super.onMeasure(widthSpec, heightSpec);
     }
@@ -166,48 +197,278 @@ final class Dashboard extends ScrollView {
         }
         connected = online;
     }
-    void update(String machine, int cpuLoad, int ramLoad) {
-        host.setText(machine);
+
+    void setHostLabel(String machine) {
+        if (machine == null || machine.isEmpty()) host.setText("Устройства ▾");
+        else host.setText(machine + " ▾");
+    }
+
+    void clearAll() {
+        for (Metric m : metrics) m.clear();
+        linkState("Подключение", GOLD, false);
+    }
+
+    private void switchPage(int delta) {
+        if (lastConfig == null) return;
+        JSONArray pages = lastConfig.optJSONArray("pages");
+        if (pages == null || pages.length() <= 1) return;
+        int next = Math.max(0, Math.min(pages.length() - 1, activePageIdx + delta));
+        if (next == activePageIdx) return;
+        activePageIdx = next;
+        appliedConfig = "";
+        applyConfig(lastConfig);
+        if (lastState != null) applyMetrics(lastState);
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            touchDownX = ev.getX();
+            touchDownY = ev.getY();
+        } else if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+            float dx = ev.getX() - touchDownX;
+            float dy = ev.getY() - touchDownY;
+            if (Math.abs(dx) > dp(48) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                switchPage(dx < 0 ? 1 : -1);
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private void renderPageTabs(JSONArray pages) {
+        pageBar.removeAllViews();
+        if (pages == null || pages.length() <= 1) {
+            pageBar.setVisibility(View.GONE);
+            return;
+        }
+        pageBar.setVisibility(View.VISIBLE);
+        for (int i = 0; i < pages.length(); i++) {
+            final int targetIdx = i;
+            boolean isActive = i == activePageIdx;
+            FrameLayout target = new FrameLayout(getContext());
+            View dot = new View(getContext());
+            dot.setBackground(pill(isActive ? MINT : PAGE_DOT, 0, 8));
+            int size = dp(isActive ? 7 : 5);
+            target.addView(dot, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+            JSONObject item = pages.optJSONObject(i);
+            String name = item == null ? "" : item.optString("name");
+            target.setContentDescription(name.isEmpty() ? "Страница " + (i + 1) : name);
+            target.setSelected(isActive);
+            target.setFocusable(true);
+            target.setOnClickListener(v -> {
+                if (activePageIdx != targetIdx) {
+                    activePageIdx = targetIdx;
+                    appliedConfig = "";
+                    if (lastConfig != null) applyConfig(lastConfig);
+                    if (lastState != null) applyMetrics(lastState);
+                }
+            });
+            pageBar.addView(target, new LinearLayout.LayoutParams(dp(30), dp(34)));
+        }
+    }
+
+    void applyConfig(JSONObject cfg) {
+        if (cfg == null) return;
+        lastConfig = cfg;
+        JSONArray pages = cfg.optJSONArray("pages");
+        if (pages != null && activePageIdx >= pages.length()) activePageIdx = 0;
+        String signature = activePageIdx + "|" + cfg.toString();
+        if (signature.equals(appliedConfig)) return;
+        appliedConfig = signature;
+
+        clock24h = cfg.optBoolean("clock24h", true);
+        showDial = cfg.optBoolean("showDial", true);
+        dial.setVisibility(showDial ? View.VISIBLE : View.GONE);
+        applyClockFormat();
+
+        renderPageTabs(pages);
+
+        JSONArray tiles = null;
+        if (pages != null && pages.length() > 0) {
+            JSONObject activePage = pages.optJSONObject(activePageIdx);
+            if (activePage != null) tiles = activePage.optJSONArray("tiles");
+        } else {
+            tiles = cfg.optJSONArray("tiles");
+        }
+
+        metrics.clear();
+        board.clearTiles();
+        if (tiles != null) {
+            for (int i = 0; i < tiles.length(); i++) {
+                JSONObject t = tiles.optJSONObject(i);
+                if (t == null || !t.optBoolean("enabled", true)) continue;
+                String id = t.optString("id");
+                int w = Math.max(1, Math.min(GRID_COLS, t.optInt("w", 4)));
+                int h = Math.max(1, Math.min(GRID_ROWS, t.optInt("h", 3)));
+                int x = Math.max(0, Math.min(GRID_COLS - w, t.optInt("x", 0)));
+                int y = Math.max(0, Math.min(GRID_ROWS - h, t.optInt("y", 0)));
+                if ("clock".equals(id)) {
+                    if (clockFace.getParent() == null) board.addTile(clockFace, x, y, w, h);
+                    continue;
+                }
+                String label = t.optString("label", id);
+                int accent = parseColor(t.optString("color"), defaultColor(id));
+                addMetric(id, label, accent, x, y, w, h);
+            }
+        }
+        measuredWidth = -1;
+        requestLayout();
+    }
+
+    private static int parseColor(String hex, int fallback) {
+        if (hex == null || !hex.matches("#[0-9a-fA-F]{6}")) return fallback;
+        try {
+            return Color.parseColor(hex);
+        } catch (IllegalArgumentException e) {
+            return fallback;
+        }
+    }
+
+    private static int defaultColor(String id) {
+        switch (id) {
+            case "memory": return GOLD;
+            case "swap": return 0xfff0a6ca;
+            case "disk": return 0xff8cc8ff;
+            case "temp": return 0xfff29ca3;
+            case "net": return 0xffd4b5ff;
+            case "uptime": return WHITE;
+            default: return MINT;
+        }
+    }
+
+    private void applyMetrics(JSONObject state) {
+        for (Metric m : metrics) {
+            switch (m.id) {
+                case "cpu": m.sample(state.optInt("cpu", -1)); break;
+                case "swap": m.sample(state.optInt("swap", -1)); break;
+                case "memory": m.sample(state.optInt("memory", -1)); break;
+                case "disk": m.sample(state.optInt("disk", -1)); break;
+                case "temp": m.sample(state.optInt("temp", -1)); break;
+                case "net": m.sample(state.optInt("net", -1)); break;
+                case "uptime": m.sampleLong(state.optLong("uptime", -1)); break;
+            }
+        }
+    }
+
+    void update(JSONObject state) {
+        lastState = state;
+        setHostLabel(state.optString("host"));
         connection.setContentDescription(null);
         linkState("В сети", MINT, true);
-        cpu.sample(cpuLoad);
-        memory.sample(ramLoad);
+        applyConfig(state.optJSONObject("config"));
+        applyMetrics(state);
     }
+
     void offline(String message) {
         if (connected) {
-            cpu.clear();
-            memory.clear();
+            for (Metric m : metrics) m.clear();
         }
         linkState("Нет связи", GOLD, false);
         connection.setContentDescription(message);
     }
 
+    private static final class Placed {
+        final View view;
+        final int x, y, w, h;
+        Placed(View view, int x, int y, int w, int h) {
+            this.view = view; this.x = x; this.y = y; this.w = w; this.h = h;
+        }
+    }
+
+    private final class GridBoard extends ViewGroup {
+        private final List<Placed> items = new ArrayList<>();
+        private int clockCols = 5;
+        GridBoard(Context c) { super(c); }
+        void clearTiles() { items.clear(); removeAllViews(); clockCols = 5; }
+        void addTile(View v, int x, int y, int w, int h) {
+            if (v == clockFace) clockCols = w;
+            items.add(new Placed(v, x, y, w, h));
+            addView(v);
+        }
+        int widthForCols(int totalWidth) {
+            return Math.round(totalWidth * (clockCols / (float) GRID_COLS));
+        }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec);
+            int height = MeasureSpec.getSize(heightSpec);
+            int gap = dp(8);
+            float cellW = (width + gap) / (float) GRID_COLS;
+            float cellH = (height + gap) / (float) GRID_ROWS;
+            for (Placed p : items) {
+                int cw = Math.max(0, Math.round(p.w * cellW) - gap);
+                int ch = Math.max(0, Math.round(p.h * cellH) - gap);
+                p.view.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY));
+            }
+            setMeasuredDimension(width, height);
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int width = r - l;
+            int height = b - t;
+            int gap = dp(8);
+            float cellW = (width + gap) / (float) GRID_COLS;
+            float cellH = (height + gap) / (float) GRID_ROWS;
+            for (Placed p : items) {
+                int left = Math.round(p.x * cellW);
+                int top = Math.round(p.y * cellH);
+                int right = Math.max(left, Math.round((p.x + p.w) * cellW) - gap);
+                int bottom = Math.max(top, Math.round((p.y + p.h) * cellH) - gap);
+                p.view.layout(left, top, right, bottom);
+            }
+        }
+    }
+
     private final class Metric extends LinearLayout {
+        final String id;
         private final TextView value;
         private final Trace trace;
-        Metric(String label, int accent) {
+        Metric(String id, String label, int accent, boolean showChart) {
             super(Dashboard.this.getContext());
-            setPadding(dp(15), dp(8), dp(12), dp(8));
+            this.id = id;
+            setPadding(dp(14), dp(8), dp(12), dp(8));
             setGravity(Gravity.CENTER_VERTICAL);
             setBackground(pill(TILE, LINE, 18));
             LinearLayout numbers = column();
             TextView name = text(label, 14, MUTED, "sans-serif-medium");
+            name.setMaxLines(1);
+            name.setEllipsize(TextUtils.TruncateAt.END);
             numbers.addView(name);
-            value = text("—", 33, accent, "sans-serif-medium");
+            value = text("—", 28, accent, "sans-serif-medium");
             value.setLetterSpacing(-0.045f);
             numbers.addView(value);
-            numbers.setMinimumWidth((int) Math.ceil(Math.max(name.getPaint().measureText("Процессор"),
-                    value.getPaint().measureText("100%"))));
             addView(numbers, new LinearLayout.LayoutParams(WRAP, WRAP));
-            trace = new Trace(getContext(), accent);
+            trace = new Trace(getContext(), accent, "net".equals(id));
             LinearLayout.LayoutParams plot = new LinearLayout.LayoutParams(0, FILL, 1);
-            plot.leftMargin = dp(14);
+            plot.leftMargin = dp(12);
             addView(trace, plot);
+            if ("uptime".equals(id) || !showChart) trace.setVisibility(View.GONE);
         }
         void sample(int v) {
+            if ("temp".equals(id)) {
+                if (v < 0) { clear(); return; }
+                value.setText(String.format(Locale.getDefault(), "%d°", v));
+                trace.append(Math.min(100, v));
+                return;
+            }
+            if ("net".equals(id)) {
+                if (v < 0) { clear(); return; }
+                if (v >= 1024) value.setText(String.format(Locale.getDefault(), "%.1f МБ/с", v / 1024f));
+                else value.setText(String.format(Locale.getDefault(), "%d КБ/с", v));
+                trace.append(v);
+                return;
+            }
             if (v < 0 || v > 100) { clear(); return; }
             value.setText(String.format(Locale.getDefault(), "%d%%", v));
             trace.append(v);
+        }
+        void sampleLong(long sec) {
+            if (sec < 0) { clear(); return; }
+            long days = sec / 86400;
+            long hours = (sec % 86400) / 3600;
+            long mins = (sec % 3600) / 60;
+            if (days > 0) value.setText(String.format(Locale.getDefault(), "%dд %dч", days, hours));
+            else if (hours > 0) value.setText(String.format(Locale.getDefault(), "%dч %dм", hours, mins));
+            else value.setText(String.format(Locale.getDefault(), "%dм", mins));
         }
         void clear() { value.setText("—"); trace.samples.clear(); trace.invalidate(); }
     }
@@ -218,9 +479,11 @@ final class Dashboard extends ScrollView {
         private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path(), area = new Path();
         private final int accent;
-        Trace(Context c, int accent) {
+        private final boolean autoScale;
+        Trace(Context c, int accent, boolean autoScale) {
             super(c);
             this.accent = accent;
+            this.autoScale = autoScale;
             setContentDescription("График за последнюю минуту");
         }
         void append(int v) {
@@ -241,12 +504,17 @@ final class Dashboard extends ScrollView {
                 canvas.drawLine(l, y, r, y, pen);
             }
             if (samples.isEmpty()) return;
+            float maxVal = 100f;
+            if (autoScale) {
+                maxVal = 10f;
+                for (Sample s : samples) if (s.value > maxVal) maxVal = s.value;
+            }
             long end = samples.getLast().time;
             float firstX = r, x = r, y = bottom;
             path.reset();
             for (Sample sample : samples) {
                 x = r - (end - sample.time) * (r - l) / WINDOW_MS;
-                y = bottom - sample.value * (bottom - top) / 100f;
+                y = bottom - Math.min(maxVal, sample.value) * (bottom - top) / maxVal;
                 if (sample == samples.getFirst()) { firstX = x; path.moveTo(x, y); }
                 else path.lineTo(x, y);
             }
@@ -289,7 +557,7 @@ final class Dashboard extends ScrollView {
             float radius = Math.min(dp(48), Math.min(getWidth() * .17f, getHeight() * .17f));
             canvas.save();
             canvas.translate(getWidth() - dp(15) - radius, dp(14) + radius);
-            pen.setColor(0xff9aad96);
+            pen.setColor(PAGE_DOT);
             for (int index = 0; index < 60; index++) {
                 boolean hour = index % 5 == 0;
                 pen.setStrokeWidth(hour ? dp(2) : dp(1));
@@ -299,7 +567,7 @@ final class Dashboard extends ScrollView {
             now.setTimeZone(java.util.TimeZone.getDefault());
             now.setTimeInMillis(System.currentTimeMillis());
             int minute = now.get(Calendar.MINUTE);
-            pen.setColor(INK);
+            pen.setColor(CLOCK_TEXT);
             pen.setStrokeCap(Paint.Cap.ROUND);
             pen.setStrokeWidth(dp(2));
             canvas.rotate((now.get(Calendar.HOUR) + minute / 60f) * 30f);
